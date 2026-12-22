@@ -43,8 +43,9 @@
 #define FL_APP_HI       0x0009D000u
 #define FL_REC_LO       0x0009D000u                /* the update loader: where it may drop records (the VM only) */
 #define FL_REC_HI       0x000C0000u
-#define FL_PLAIN_LO     0x0009D000u                /* the plain XIP window, from the VM up (fl_plain_window_init) */
-#define FM1_FLASH_PLAIN_LO FL_PLAIN_LO
+#define FL_APP_END      FL_APP_HI                  /* (fm1_flash_policy.h: where an app area ends) */
+#define FM1_FLASH_PLAIN_LO 0x0009D000u             /* the plain XIP window, from the VM up (fl_plain_window_init; its other
+                                                    * name, FL_PLAIN_LO, is fm1_flash_policy.h's) */
 #define FL_DATA_LO      0x0009D000u                /* the store */
 #define FL_DATA_HI      0x000BB000u
 #define FL_OTA_LO       0x000BB000u                /* the update loader's staging, ota.c */

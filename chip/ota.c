@@ -36,15 +36,25 @@
  * flash.bin is exactly this board's [0, the app area end): an FM-1 package is refused before anything is erased */
 #define OTA_AREA 0x000BB000u                     /* staged loader, 5 x 4 KiB */
 #define OTA_AREA_LEN 0x5000u
-#define OTA_RES (OTA_AREA + OTA_AREA_LEN - 0x100u)  /* 0xBFF00 = 4K boundary - 256: SPL scan */
 #define OTA_FL_LEN 0x9D000u                      /* flash.bin = [0, the PRCT end) (ldr_core.c LDR_APP_HI) */
-#define OTA_PARM_ID "ota-" SMK_MODEL "_016"       /* the stock app's parm identity (Pro 18 B, Elite 20 B) */
+#define OTA_REC_NAME "ota-" SMK_MODEL "_016"       /* the stock app's parm identity (Pro 18 B, Elite 20 B) */
 _Static_assert(OTA_AREA + OTA_AREA_LEN <= 0xC0000u && OTA_AREA >= 0x9D000u, "SMK: OTA area outside the VM");
-#else
-#define OTA_AREA 0x000E0000u                     /* staged loader, 5 x 4 KiB */
-#define OTA_AREA_LEN 0x5000u
-#define OTA_RES (OTA_AREA + OTA_AREA_LEN - 0x100u)  /* 0xE4F00 = 4K boundary - 256: SPL scan */
 #endif
+/* where the package's update loader is staged, and the name the update record gives it (its USB identity while it
+ * runs): the FM-1's by default; a board with another flash map or another stock identity sets its own before this
+ * file (the record's name field holds 32 bytes) */
+#ifndef OTA_AREA
+#define OTA_AREA 0x000E0000u                     /* staged loader, 5 x 4 KiB */
+#endif
+#ifndef OTA_AREA_LEN
+#define OTA_AREA_LEN 0x5000u
+#endif
+#ifndef OTA_REC_NAME
+#define OTA_REC_NAME "ota-FM-1_015"
+#endif
+_Static_assert(sizeof OTA_REC_NAME - 1u <= 32u, "OTA_REC_NAME: 32 bytes at most (UPDATA_PARM +8 .. +39)");
+_Static_assert((OTA_AREA & 0xFFFu) == 0u && (OTA_AREA_LEN & 0xFFFu) == 0u, "OTA_AREA, OTA_AREA_LEN: whole 4 KiB sectors");
+#define OTA_RES (OTA_AREA + OTA_AREA_LEN - 0x100u)  /* 0xE4F00 (SMK-37: 0xBFF00) = 4K boundary - 256: SPL scan */
 #ifndef OTA_FRAME_MAX
 #define OTA_FRAME_MAX 640u                       /* 512-B response = 605 wire bytes (the loader: a 4 KiB one) */
 #endif
@@ -316,6 +326,22 @@ static int ota_boot_valid(uint32_t fl_off, uint32_t fl_len, uint8_t *b)
     return pcrc == pwant && fcrc == dcrc ? 0 : -5;
 }
 
+/* the update record (UPDATA_PARM, update_mode_api_v2 layout, 80 bytes) that makes the SPL run the staged loader:
+ * type, result, magic, the loader's name (OTA_REC_NAME), its address (OTA_AREA), the CRC16 over bytes 2..79 */
+static void ota_record(uint8_t *parm, uint32_t n)   /* (n: its buffer, all cleared: the flash copy is written whole) */
+{
+    uint32_t i;
+    for (i = 0; i < n; i++)
+        parm[i] = 0;
+    ota_wr16(parm + 2, 0x5A0Du);
+    ota_wr16(parm + 4, 0x5A01u);
+    ota_wr16(parm + 6, 0x5441u);
+    for (i = 0; i < sizeof OTA_REC_NAME - 1u; i++)
+        parm[8 + i] = (uint8_t)OTA_REC_NAME[i];      /* the loader's own USB identity */
+    ota_wr32(parm + 72, OTA_AREA);
+    ota_wr16(parm, ota_crc16(parm + 2, 78, 0));
+}
+
 /* JLFS head "LOADER.BIN" in front of the staged loader (vm_update_defrag), written last */
 static int ota_stage_head(uint32_t len)
 {
@@ -448,7 +474,6 @@ static int ota_session(void)
 {
     static uint8_t parm[112];
     uint8_t back[112];
-    uint32_t i;
     int rc;
     ota_deadline = ota_now_ms() + 120000u;          /* step 1 normally takes ~5 s; a stalled host gives up after 2 min */
     rc = ota_stage();
@@ -461,20 +486,7 @@ static int ota_session(void)
         return rc;
     }
     /* 5./7. UPDATA_PARM (update_mode_api_v2 layout), flash copy first */
-    for (i = 0; i < sizeof parm; i++)
-        parm[i] = 0;
-    ota_wr16(parm + 2, 0x5A0Du);
-    ota_wr16(parm + 4, 0x5A01u);
-    ota_wr16(parm + 6, 0x5441u);
-#if BOARD_SMK37
-    for (i = 0; i < sizeof OTA_PARM_ID - 1u; i++)    /* (Pro 18 B, Elite 20 B; zero up to +0x27) */
-        parm[8 + i] = (uint8_t)OTA_PARM_ID[i];       /* the loader's own USB identity */
-#else
-    for (i = 0; i < 12u; i++)
-        parm[8 + i] = (uint8_t)"ota-FM-1_015"[i];    /* the loader's own USB identity */
-#endif
-    ota_wr32(parm + 72, OTA_AREA);
-    ota_wr16(parm, ota_crc16(parm + 2, 78, 0));
+    ota_record(parm, sizeof parm);
 #if FELUCCA_OTA_DRYRUN
     ota_unstage();
     ota_show(9, 1);                                 /* 1 = dry run complete */
